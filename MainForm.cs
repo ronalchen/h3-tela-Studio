@@ -156,8 +156,10 @@ namespace TelaStudio
 
             Load += delegate
             {
+                LoadSettingsOnStartup();   // v0.7.2：先把上次的模型目录 / tela 路径读回来，再刷资源
                 CheckTela();
                 RefreshResources();
+                ApplySavedSettings();      // v0.7.2：下拉列表建好之后，再回填高级选项和常用生成参数
                 SyncMode();
                 StartEnvCheckInBackground();
                 ShowAdCard();
@@ -175,6 +177,7 @@ namespace TelaStudio
             };
             FormClosing += delegate
             {
+                SaveSettingsNow();     // v0.7.2：退出前再存一次，别让最后一步改动丢在心跳后面
                 if (worker != null && worker.IsAlive)
                 {
                     if (MessageBox.Show(this, "正在生成，确定退出？", "确认", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
@@ -2042,6 +2045,8 @@ namespace TelaStudio
 
             if (worker != null && worker.IsAlive)
                 lblTimer.Text = ((DateTime.Now - runStart).ToString(@"mm\:ss"));
+
+            SaveSettingsIfChanged();   // v0.7.2：界面改了自动落盘（没变就不写盘）
         }
 
         // ---------------- 资源刷新 ----------------

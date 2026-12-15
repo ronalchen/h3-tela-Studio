@@ -659,6 +659,7 @@ namespace TelaStudio
             cboTextEnc.SetBounds(104, 38, 400, 24);
             cboTextEnc.DropDownStyle = ComboBoxStyle.DropDownList;
             cboTextEnc.DropDownWidth = 640;
+            cboTextEnc.SelectedIndexChanged += delegate { MarkEncTouched(); };
             tabAdv.Controls.Add(cboTextEnc);
             Button b1 = new Button(); b1.Text = "浏览…"; b1.SetBounds(512, 37, 62, 26);
             b1.Click += delegate
@@ -680,6 +681,7 @@ namespace TelaStudio
             cboPlatoKey.SetBounds(666, 38, 236, 24);
             cboPlatoKey.DropDownStyle = ComboBoxStyle.DropDownList;
             cboPlatoKey.DropDownWidth = 640;
+            cboPlatoKey.SelectedIndexChanged += delegate { MarkKeyTouched(); };
             tabAdv.Controls.Add(cboPlatoKey);
             Button bPlato = new Button(); bPlato.Text = "管理…"; bPlato.SetBounds(908, 37, 64, 26);
             bPlato.Click += delegate { OpenPlatoManager(); };
@@ -793,6 +795,25 @@ namespace TelaStudio
             tail.SetBounds(12, 292, 960, 40);
             tail.Text = "引擎能力按版本自动判断：0.5.20 以下的引擎不支持的项目会在开跑前直接提示，不会跑到一半才失败。";
             tabAdv.Controls.Add(tail);
+
+            // v0.7.2：告诉用户配置存在哪、什么时候存的（以前改完就丢，根本不知道有这回事）
+            lblAdvSave = new Label();
+            lblAdvSave.ForeColor = Color.Gray;
+            lblAdvSave.SetBounds(12, 318, 780, 20);
+            lblAdvSave.Text = "设置自动保存";
+            tabAdv.Controls.Add(lblAdvSave);
+
+            btnAdvReset = new Button();
+            btnAdvReset.Text = "恢复默认";
+            btnAdvReset.SetBounds(806, 315, 84, 26);
+            btnAdvReset.Click += delegate { ResetAdvancedDefaults(); };
+            tabAdv.Controls.Add(btnAdvReset);
+
+            Button btnAdvSaveNow = new Button();
+            btnAdvSaveNow.Text = "立即保存";
+            btnAdvSaveNow.SetBounds(896, 315, 76, 26);
+            btnAdvSaveNow.Click += delegate { SaveSettingsNow(); Log("设置已保存"); };
+            tabAdv.Controls.Add(btnAdvSaveNow);
         }
 
         /// <summary>刷新「控制」页的模型下拉：模型目录 model_patches + ComfyUI 的 controlnet 目录。</summary>
@@ -905,10 +926,17 @@ namespace TelaStudio
                         cboPlatoKey.Items.Add(f);
             }
             catch { }
-            cboTextEnc.SelectedIndex = 0;
-            cboPlatoKey.SelectedIndex = 0;
-            if (keep != null && cboTextEnc.Items.Contains(keep)) cboTextEnc.SelectedItem = keep;
-            if (keepKey != null && cboPlatoKey.Items.Contains(keepKey)) cboPlatoKey.SelectedItem = keepKey;
+            // 下面这几行是程序自己在重置下拉，不算"用户改了配置"，
+            // 别把「用户主动改成默认」和「程序刷新列表」混为一谈（否则会误清掉已存的配置）。
+            settingsSuppressTouch = true;
+            try
+            {
+                cboTextEnc.SelectedIndex = 0;
+                cboPlatoKey.SelectedIndex = 0;
+                if (keep != null && cboTextEnc.Items.Contains(keep)) cboTextEnc.SelectedItem = keep;
+                if (keepKey != null && cboPlatoKey.Items.Contains(keepKey)) cboPlatoKey.SelectedItem = keepKey;
+            }
+            finally { settingsSuppressTouch = false; }
 
             string exe = txtTela == null ? "" : txtTela.Text.Trim();
             bool hasPlato = Core.EngineHasFlag(exe, "--plato-key");
@@ -916,7 +944,9 @@ namespace TelaStudio
             if (!hasPlato)
             {
                 cboPlatoKey.Items[0] = "（这个引擎不支持）";
-                cboPlatoKey.SelectedIndex = 0;   // 别让不支持 plato-key 的引擎还带着旧 key 发请求
+                settingsSuppressTouch = true;   // 别让不支持 plato-key 的引擎还带着旧 key 发请求（这是程序行为，不算用户改配置）
+                try { cboPlatoKey.SelectedIndex = 0; }
+                finally { settingsSuppressTouch = false; }
             }
         }
 
@@ -945,7 +975,13 @@ namespace TelaStudio
                     cboPlatoKey.Items[0] = "（这个引擎不支持）";
                 else if (plato && first.StartsWith("（这个引擎不支持"))
                     cboPlatoKey.Items[0] = "（不用）";
-                if (!plato && cboPlatoKey.SelectedIndex > 0) cboPlatoKey.SelectedIndex = 0;
+                if (!plato && cboPlatoKey.SelectedIndex > 0)
+                {
+                    // 引擎不支持时的清空是程序行为，不算用户改配置（存的 key 不会被抹掉）
+                    settingsSuppressTouch = true;
+                    try { cboPlatoKey.SelectedIndex = 0; }
+                    finally { settingsSuppressTouch = false; }
+                }
             }
         }
 

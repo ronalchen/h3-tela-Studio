@@ -539,6 +539,50 @@ namespace TelaStudio
             Check(ModelDownloadForm.PickTelaAsset("no cuda info here", out pickWhy)
                 == "tela-windows-x86_64-cu128.zip", "读不到版本时回退 cu128");
 
+            // ---------- v0.7.2：界面设置的存取往返 ----------
+            // 这是这次修复的核心：以前退出再开，配置全丢。现在必须能存进去、再读回来。
+            string sfPath = StudioSettings.FilePath;
+            string sfBackup = sfPath + ".selftest.bak";
+            bool sfHad = File.Exists(sfPath);
+            try
+            {
+                if (sfHad) File.Copy(sfPath, sfBackup, true);
+                File.Delete(sfPath);
+
+                StudioSettings.Set("selftest.text", "hello 配置");
+                StudioSettings.Set("selftest.num", 42);
+                StudioSettings.Set("selftest.flag", true);
+                Check(StudioSettings.Save(), "设置能落盘");
+
+                // 清掉内存缓存，模拟"重启"
+                StudioSettings.Load();
+                Check(StudioSettings.Get("selftest.text", "") == "hello 配置", "重启后字符串设置读得回来");
+                Check(StudioSettings.GetInt("selftest.num", 0) == 42, "重启后整数设置读得回来");
+                Check(StudioSettings.GetBool("selftest.flag", false), "重启后布尔设置读得回来");
+                Check(StudioSettings.GetDouble("selftest.num", 0) == 42.0, "整数也能当小数读");
+
+                // 坏文件不能让程序起不来
+                File.WriteAllText(sfPath, "{ this is not json");
+                StudioSettings.Load();
+                Check(StudioSettings.Get("selftest.text", "fallback") == "fallback", "设置文件损坏时退回默认值，不抛异常");
+
+                // 半截文件（模拟写到一半被强杀）
+                File.WriteAllText(sfPath, "{\"a\":");
+                StudioSettings.Load();
+                Check(StudioSettings.Get("a", "fallback") == "fallback", "设置文件是半截 JSON 时也能退回默认值");
+            }
+            finally
+            {
+                try
+                {
+                    File.Delete(sfPath);
+                    if (sfHad && File.Exists(sfBackup)) File.Move(sfBackup, sfPath);
+                    else if (File.Exists(sfBackup)) File.Delete(sfBackup);
+                }
+                catch { }
+                StudioSettings.Load();
+            }
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)
