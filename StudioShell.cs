@@ -939,14 +939,20 @@ namespace TelaStudio
             finally { settingsSuppressTouch = false; }
 
             string exe = txtTela == null ? "" : txtTela.Text.Trim();
-            bool hasPlato = Core.EngineHasFlag(exe, "--plato-key");
-            cboPlatoKey.Enabled = hasPlato;
-            if (!hasPlato)
+            // v0.7.3：三态判断。探不出来（-1）不等于引擎不支持（0）——
+            // 探测失败就当没这回事，绝不清掉用户已经选好的 key。
+            int platoState = Core.EngineFlagState(exe, "--plato-key");
+            cboPlatoKey.Enabled = platoState != 0;
+            if (platoState == 0)
             {
                 cboPlatoKey.Items[0] = "（这个引擎不支持）";
-                settingsSuppressTouch = true;   // 别让不支持 plato-key 的引擎还带着旧 key 发请求（这是程序行为，不算用户改配置）
+                settingsSuppressTouch = true;   // 引擎确实不支持，清掉旧 key（程序行为，不算用户改配置）
                 try { cboPlatoKey.SelectedIndex = 0; }
                 finally { settingsSuppressTouch = false; }
+            }
+            else if (platoState < 0)
+            {
+                Log("引擎能力暂未探明，Plato Key 保持当前设置（稍后会自动补回）");
             }
         }
 
@@ -959,16 +965,19 @@ namespace TelaStudio
             bool adv = Core.EngineHasFlag(exe, "--gpu-limit");
             bool up = Core.EngineHasFlag(exe, "--upscaler");
             bool cn = Core.EngineHasFlag(exe, "--controlnet");
+            int ps = Core.EngineFlagState(exe, "--plato-key");
             lblAdvEngine.Text = "当前引擎：" + (ver.Length > 0 ? "tela " + ver : "未检测")
                 + (cu.Length > 0 ? "（" + cu + "）" : "")
-                + "　省内存参数：" + (adv ? "支持" : "不支持")
-                + "　放大：" + (up ? "支持" : "不支持")
-                + "　ControlNet：" + (cn ? "支持" : "不支持");
+                + "　省内存参数：" + (adv ? "支持" : "未确认")
+                + "　放大：" + (up ? "支持" : "未确认")
+                + "　ControlNet：" + (cn ? "支持" : "未确认")
+                + "　Plato Key：" + (ps == 1 ? "支持" : ps == 0 ? "不支持" : "未检测");
             if (btnUpscaleStart != null) btnUpscaleStart.Enabled = up || ver.Length == 0;
             // 用户换了引擎路径后 Plato Key 下拉的可用状态也要跟着变（RefreshEncoders 只在启动/换模型目录时跑）
             if (cboPlatoKey != null && cboPlatoKey.Items.Count > 0)
             {
-                bool plato = Core.EngineHasFlag(exe, "--plato-key");
+                // 探不出来时按"可用"处理：宁可让用户自己挑，也不要把配好的 key 悄悄清掉
+                bool plato = ps != 0;
                 cboPlatoKey.Enabled = plato;
                 string first = cboPlatoKey.Items[0] == null ? "" : cboPlatoKey.Items[0].ToString();
                 if (!plato && first.StartsWith("（不用"))
@@ -977,7 +986,7 @@ namespace TelaStudio
                     cboPlatoKey.Items[0] = "（不用）";
                 if (!plato && cboPlatoKey.SelectedIndex > 0)
                 {
-                    // 引擎不支持时的清空是程序行为，不算用户改配置（存的 key 不会被抹掉）
+                    // 引擎确实不支持时的清空是程序行为，不算用户改配置（存的 key 不会被抹掉）
                     settingsSuppressTouch = true;
                     try { cboPlatoKey.SelectedIndex = 0; }
                     finally { settingsSuppressTouch = false; }

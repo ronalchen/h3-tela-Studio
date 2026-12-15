@@ -51,6 +51,16 @@ namespace TelaStudio
             }
             catch { }
             finally { settingsApplying = false; }
+
+            // v0.7.3：后台先把引擎能力探出来。
+            // 引擎首次启动要拉起 CUDA 运行时，冷启动可能要十几秒；放界面线程上会卡住，
+            // 探出来缓存好，后面要用就不用等了。
+            string warmExe = txtTela == null ? "" : txtTela.Text.Trim();
+            if (warmExe.Length > 0)
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { Core.EngineHelp(warmExe); } catch { }
+                });
         }
 
         /// <summary>在 RefreshResources 之后调用：下拉列表建好之后才能把选项对回去。</summary>
@@ -67,13 +77,62 @@ namespace TelaStudio
             finally { settingsSuppressTouch = false; settingsApplying = false; }
             lastSettingsSnapshot = BuildSettingsSnapshot();
             UpdateSaveStatus(StudioSettings.LastSaved);
+            ScheduleDelayedRestore();
+        }
+
+        /// <summary>
+        /// v0.7.3：启动后延迟再补一次回填。
+        /// 引擎能力是异步探出来的，探明之前 Plato Key 下拉可能还停在"（不用）"上；
+        /// 这一步等探测有结果后，把存的配置补回去。
+        /// </summary>
+        void ScheduleDelayedRestore()
+        {
+            string exe = txtTela == null ? "" : txtTela.Text.Trim();
+            if (exe.Length == 0) return;
+            string savedEnc = StudioSettings.Get("adv.text_encoder", "");
+            string savedKey = StudioSettings.Get("adv.plato_key", "");
+            if (savedEnc.Length == 0 && savedKey.Length == 0) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { System.Threading.Thread.Sleep(4000); } catch { }
+                int ps = -1;
+                try { ps = Core.EngineFlagState(exe, "--plato-key"); } catch { }
+                if (ps == 0) return;      // 引擎确实不支持：保持原样，不动用户的配置
+                try
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke(new Action(delegate { RestoreSavedSelections(savedEnc, savedKey); }));
+                }
+                catch { }
+            });
+        }
+
+        /// <summary>把存的文本编码器 / Plato Key 补回下拉（只在当前停在占位项时才补）。</summary>
+        void RestoreSavedSelections(string savedEnc, string savedKey)
+        {
+            try
+            {
+                settingsSuppressTouch = true;
+                try
+                {
+                    if (cboTextEnc != null && cboTextEnc.SelectedIndex == 0 && savedEnc.Length > 0)
+                        SelectPathItem(cboTextEnc, savedEnc);
+                    if (cboPlatoKey != null && cboPlatoKey.SelectedIndex == 0 && savedKey.Length > 0)
+                        SelectPathItem(cboPlatoKey, savedKey);
+                }
+                finally { settingsSuppressTouch = false; }
+                lastSettingsSnapshot = BuildSettingsSnapshot();
+                UpdateSaveStatus(StudioSettings.LastSaved);
+                Log("已按保存的配置补回文本编码器 / Plato Key");
+            }
+            catch { }
         }
 
         void ApplyAdvancedSettings()
         {
             // 文本编码器 / Plato Key：存的是完整路径。下拉里没有但文件还在，就补进下拉再选。
-            SelectPathItem(cboTextEnc, StudioSettings.Get("adv.text_encoder", ""));
-            SelectPathItem(cboPlatoKey, StudioSettings.Get("adv.plato_key", ""));
+            SelectPathItemLogged(cboTextEnc, StudioSettings.Get("adv.text_encoder", ""), "文本编码器");
+            SelectPathItemLogged(cboPlatoKey, StudioSettings.Get("adv.plato_key", ""), "Plato Key");
 
             if (numGpuLimit != null)
             {
@@ -412,20 +471,32 @@ namespace TelaStudio
         }
 
         /// <summary>按完整路径选下拉项；下拉里没有但文件还在，就补进去再选（用户手动「浏览…」选的编码器也能记住）。</summary>
-        static void SelectPathItem(ComboBox c, string path)
+        static bool SelectPathItem(ComboBox c, string path)
         {
-            if (c == null || path == null || path.Length == 0) return;
+            if (c == null || path == null || path.Length == 0) return false;
             for (int i = 0; i < c.Items.Count; i++)
             {
                 string s = c.Items[i] == null ? "" : c.Items[i].ToString();
-                if (string.Equals(s, path, StringComparison.OrdinalIgnoreCase)) { c.SelectedIndex = i; return; }
+                if (string.Equals(s, path, StringComparison.OrdinalIgnoreCase)) { c.SelectedIndex = i; return true; }
             }
             try { if (File.Exists(path)) c.Items.Add(path); } catch { }
             for (int i = 0; i < c.Items.Count; i++)
             {
                 string s = c.Items[i] == null ? "" : c.Items[i].ToString();
-                if (string.Equals(s, path, StringComparison.OrdinalIgnoreCase)) { c.SelectedIndex = i; return; }
+                if (string.Equals(s, path, StringComparison.OrdinalIgnoreCase)) { c.SelectedIndex = i; return true; }
             }
+            return false;
+        }
+
+        /// <summary>回填下拉并记一笔日志：回填不上时要让人看得见，别悄悄丢配置。</summary>
+        bool SelectPathItemLogged(ComboBox c, string path, string what)
+        {
+            bool ok = SelectPathItem(c, path);
+            if (!ok && path != null && path.Length > 0)
+                Log("没能回填" + what + "：" + Path.GetFileName(path));
+            else if (ok)
+                Log("已回填" + what + "：" + Path.GetFileName(path));
+            return ok;
         }
 
         /// <summary>按文件名选下拉项（模型/LoRA 下拉里存的是文件名）。</summary>

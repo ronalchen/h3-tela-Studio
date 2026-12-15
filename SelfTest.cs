@@ -583,6 +583,18 @@ namespace TelaStudio
                 StudioSettings.Load();
             }
 
+            // ---------- v0.7.3：引擎能力探测的三态判断 ----------
+            // 探测失败（引擎没就绪 / 超时）必须算"没探出来"，不能算"不支持"，
+            // 否则用户配好的 Plato Key 会被悄悄禁掉清空，8B 编码器配对就再也用不了。
+            Check(Core.ParseVersionNumber("0.5.21") == 0.5.21, "版本号解析：0.5.21");
+            Check(Math.Abs(Core.ParseVersionNumber("sfumato tela 0.5.21 (abi v5)") - 0.5.21) < 0.0001,
+                "版本号解析：tela --version 的完整输出");
+            Check(Core.ParseVersionNumber("") == 0, "版本号解析：空串返回 0");
+            Check(Core.ParseVersionNumber("这里没有版本号") == 0, "版本号解析：没有版本号返回 0");
+            Check(Core.EngineFlagState("", "--plato-key") == -1, "引擎为空时判定为「没探出来」而不是「不支持」");
+            Check(Core.EngineFlagState("E:\\不存在的路径\\tela.exe", "--plato-key") == -1,
+                "引擎路径无效时判定为「没探出来」而不是「不支持」");
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)

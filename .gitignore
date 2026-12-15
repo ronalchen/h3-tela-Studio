@@ -1,0 +1,12 @@
+# 编译产物（build.cmd 输出）
+tela-Studio.exe
+tela-Studio-fixed.exe
+*.exe
+*.exe.config
+*.pdb
+*.obj
+*.ilk
+
+# 运行时目录（自检/运行产生）
+data/
+output/

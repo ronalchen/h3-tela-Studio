@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.7.2";
+        public const string Version = "0.7.3";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -570,17 +570,30 @@ namespace TelaStudio
         }
 
         static readonly Dictionary<string, string> engineHelpCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, string> engineHelpRunning = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
-        /// 读一次 `tela render --help` 的原文，缓存起来（每个 exe 一份，几十毫秒）。
+        /// 读一次 `tela render --help` 的原文，缓存起来（每个 exe 一份）。
         /// 用来判断这个引擎到底认不认某个新参数——不同版本支持的面不一样，
         /// 不能只按版本号猜（0.5.18 就没有 --upscaler/--controlnet/--plato-key）。
+        ///
+        /// v0.7.3：探测失败不再写缓存，也不再阻塞调用方。
+        /// 引擎首次启动要拉起 CUDA 运行时，可能要十几秒；旧代码 8 秒就放弃，
+        /// 还把空结果缓存住——结果整个进程都判成"引擎不支持"，
+        /// 把用户配好的 Plato Key 直接禁掉清空，8B 编码器配对就再也用不了了。
         /// </summary>
         public static string EngineHelp(string exe)
         {
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return "";
             string key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks;
-            lock (engineHelpCache) { string known; if (engineHelpCache.TryGetValue(key, out known)) return known; }
+            lock (engineHelpCache)
+            {
+                string known;
+                if (engineHelpCache.TryGetValue(key, out known)) return known;
+                // 别的线程正在探这个引擎：直接说"还不知道"，别让界面线程排队干等
+                if (engineHelpRunning.ContainsKey(key)) return "";
+                engineHelpRunning[key] = "1";
+            }
             string text = "";
             try
             {
@@ -592,13 +605,25 @@ namespace TelaStudio
                 si.WorkingDirectory = Path.GetDirectoryName(exe);
                 using (Process p = Process.Start(si))
                 {
-                    text = p.StandardOutput.ReadToEnd();
-                    if (text.Length < 200) text += p.StandardError.ReadToEnd();
-                    try { p.WaitForExit(8000); } catch { }
+                    // stdout / stderr 要同时排空：只读一个的话，子进程把另一个管道写满就会卡死，
+                    // 连带 stdout 等不到 EOF，界面直接冻住。
+                    // 用 Task.Factory 包同步读法，不依赖 4.5 才有的 ReadToEndAsync。
+                    var outTask = System.Threading.Tasks.Task.Factory.StartNew(delegate { return p.StandardOutput.ReadToEnd(); });
+                    var errTask = System.Threading.Tasks.Task.Factory.StartNew(delegate { return p.StandardError.ReadToEnd(); });
+                    try { if (outTask.Wait(20000)) text = outTask.Result; } catch { }
+                    string err = "";
+                    try { if (errTask.Wait(2000)) err = errTask.Result; } catch { }
+                    try { if (!p.WaitForExit(2000)) { try { p.Kill(); } catch { } } } catch { }
+                    if (text.Length < 200) text += err;
                 }
             }
             catch { text = ""; }
-            lock (engineHelpCache) { engineHelpCache[key] = text; }
+            lock (engineHelpCache)
+            {
+                engineHelpRunning.Remove(key);
+                // 只缓存成功的结果。失败不缓存，下次还能再探。
+                if (text.Length > 0) engineHelpCache[key] = text;
+            }
             return text;
         }
 
@@ -608,6 +633,41 @@ namespace TelaStudio
             string help = EngineHelp(exe);
             if (help.Length == 0) return false;
             return help.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// 引擎认不认某个参数：1 = 支持，0 = 明确不支持，-1 = 没探出来。
+        /// 「没探出来」和「不支持」必须分开——引擎没就绪 / 探测超时时，
+        /// 不能当成"不支持"，否则会误清用户已经配好的选项。
+        /// </summary>
+        public static int EngineFlagState(string exe, string flag)
+        {
+            string help = EngineHelp(exe);
+            if (help.Length > 0)
+                return help.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
+            // 探不出来时的兜底：plato-key 从 tela 0.5.20 起就有
+            if (flag == "--plato-key")
+            {
+                double v = ParseVersionNumber(TelaVersion(exe));
+                if (v > 0 && v >= 0.5.20) return 1;
+            }
+            return -1;
+        }
+
+        /// <summary>从 "0.5.21" / "tela 0.5.21" 这类文本里取出 x.y.z 数字。</summary>
+        public static double ParseVersionNumber(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return 0;
+            try
+            {
+                System.Text.RegularExpressions.Match m =
+                    System.Text.RegularExpressions.Regex.Match(s, @"\d+(\.\d+){1,2}");
+                if (!m.Success) return 0;
+                double d = 0;
+                try { d = double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture); } catch { }
+                return d;
+            }
+            catch { return 0; }
         }
 
         /// <summary>
