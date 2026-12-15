@@ -645,29 +645,15 @@ namespace TelaStudio
             string help = EngineHelp(exe);
             if (help.Length > 0)
                 return help.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
-            // 探不出来时的兜底：plato-key 从 tela 0.5.20 起就有
+            // 探不出来时的兜底：plato-key 从 tela 0.5.20 起就有。
+            // 版本号必须按 major/minor/patch 分量比，不能当小数比
+            // （0.5.2 比 0.5.20 小，小数比会判反）。
             if (flag == "--plato-key")
             {
-                double v = ParseVersionNumber(TelaVersion(exe));
-                if (v > 0 && v >= 0.5.20) return 1;
+                string ver = TelaVersion(exe);
+                if (ver.Length > 0) return VersionAtLeast(ver, AppInfo.EngineMin) ? 1 : 0;
             }
             return -1;
-        }
-
-        /// <summary>从 "0.5.21" / "tela 0.5.21" 这类文本里取出 x.y.z 数字。</summary>
-        public static double ParseVersionNumber(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return 0;
-            try
-            {
-                System.Text.RegularExpressions.Match m =
-                    System.Text.RegularExpressions.Regex.Match(s, @"\d+(\.\d+){1,2}");
-                if (!m.Success) return 0;
-                double d = 0;
-                try { d = double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture); } catch { }
-                return d;
-            }
-            catch { return 0; }
         }
 
         /// <summary>
